@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>NSE Stock Intelligence</title>
+<style>
+  :root {
+    --bg: #0b1020;
+    --panel: #141b30;
+    --panel-2: #1b2440;
+    --border: #263157;
+    --text: #e7ecf6;
+    --muted: #93a0bd;
+    --accent: #4f8cff;
+    --accent-2: #2ee6a6;
+    --buy: #2ee6a6;
+    --hold: #f2c94c;
+    --sell: #ff6b6b;
+    --avoid: #ff4d6d;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: radial-gradient(1200px 600px at 80% -10%, rgba(79,140,255,0.10) 0, transparent 60%), var(--bg);
+    background-color: var(--bg);
+    color: var(--text);
+    line-height: 1.45;
+  }
+  header {
+    padding: 22px 28px;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+    background: linear-gradient(180deg, rgba(79,140,255,0.08), transparent);
+  }
+  header h1 { font-size: 20px; margin: 0; letter-spacing: 0.3px; }
+  header .tag { color: var(--muted); font-size: 13px; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 24px 28px 60px; }
+  .grid { display: grid; grid-template-columns: 360px 1fr; gap: 24px; align-items: start; }
+  @media (max-width: 980px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px;
+    margin-bottom: 18px;
+  }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin: 0 0 14px; }
+  .step-num {
+    display: inline-flex; width: 20px; height: 20px; border-radius: 50%;
+    background: var(--accent); color: #fff; font-size: 12px; align-items: center; justify-content: center;
+    margin-right: 8px; font-weight: 700;
+  }
+  .opt {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
+    margin-bottom: 8px; cursor: pointer; transition: all 0.12s; background: var(--panel-2);
+  }
+  .opt:hover { border-color: var(--accent); }
+  .opt.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .opt input { accent-color: var(--accent); width: 16px; height: 16px; }
+  .opt .label { flex: 1; }
+  .opt .label .name { font-weight: 600; font-size: 14px; }
+  .opt .label .desc { color: var(--muted); font-size: 12px; }
+  .opt .count { color: var(--muted); font-size: 12px; }
+  .strat-weight { display: none; align-items: center; gap: 8px; }
+  .opt.sel .strat-weight.show { display: flex; }
+  .strat-weight input[type=range] { width: 80px; accent-color: var(--accent-2); }
+  .strat-weight .wval { font-size: 12px; color: var(--accent-2); width: 28px; text-align: right; }
+  .row { display: flex; align-items: center; gap: 10px; justify-content: space-between; margin-bottom: 12px; }
+  .toggle { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  input[type=number] {
+    width: 70px; background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+    border-radius: 8px; padding: 6px 8px; font-size: 14px;
+  }
+  button.scan {
+    width: 100%; padding: 13px; border: none; border-radius: 10px; cursor: pointer;
+    background: linear-gradient(180deg, var(--accent), #3a6fd6); color: #fff; font-size: 15px; font-weight: 700;
+    transition: filter 0.12s;
+  }
+  button.scan:hover { filter: brightness(1.08); }
+  button.scan:disabled { opacity: 0.5; cursor: not-allowed; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 10px; text-align: center; }
+  .banner { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 18px; }
+  .stat { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+  .stat .k { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .stat .v { font-size: 18px; font-weight: 700; }
+  .pill { padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+  .bull { background: rgba(46,230,166,0.15); color: var(--buy); }
+  .bear { background: rgba(255,107,107,0.15); color: var(--sell); }
+  .sideways { background: rgba(242,201,76,0.15); color: var(--hold); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 9px 10px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; position: sticky; top: 0; background: var(--panel); }
+  td.l, th.l { text-align: left; }
+  tbody tr:hover { background: var(--panel-2); }
+  .sym { font-weight: 700; }
+  .v-BUY { color: var(--buy); font-weight: 700; }
+  .v-HOLD { color: var(--hold); font-weight: 700; }
+  .v-SELL { color: var(--sell); font-weight: 700; }
+  .v-AVOID { color: var(--avoid); font-weight: 700; }
+  .scorebar { display: inline-block; height: 6px; border-radius: 3px; background: var(--accent); vertical-align: middle; margin-left: 6px; }
+  .heat-row { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; }
+  .heat-row .hname { width: 150px; font-size: 13px; }
+  .heat-row .hbarwrap { flex: 1; background: var(--panel-2); border-radius: 6px; overflow: hidden; height: 18px; }
+  .heat-row .hbar { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+  .heat-row .hpct { width: 80px; font-size: 12px; color: var(--muted); }
+  .downloads { display: flex; gap: 10px; margin: 4px 0 18px; }
+  .btn-dl { padding: 8px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); color: var(--text); text-decoration: none; font-size: 13px; cursor: pointer; }
+  .btn-dl:hover { border-color: var(--accent); }
+  .scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; }
+  .empty { color: var(--muted); text-align: center; padding: 60px 20px; }
+  .spinner { width: 34px; height: 34px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; margin: 0 auto 14px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .err { background: rgba(255,77,109,0.12); border: 1px solid var(--sell); color: #ffd0d8; padding: 12px 14px; border-radius: 10px; margin-bottom: 16px; }
+  .disclaimer { color: var(--muted); font-size: 11px; margin-top: 18px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>NSE Stock Intelligence</h1>
+  <span class="tag">Multi-factor scanning &middot; fundamentals + price action + momentum</span>
+</header>
+<div class="wrap">
+  <div class="grid">
+    <!-- LEFT: controls -->
+    <div>
+      <div class="card">
+        <h2><span class="step-num">1</span>Stock category</h2>
+        <div id="universes"></div>
+      </div>
+      <div class="card">
+        <h2><span class="step-num">2</span>Strategies</h2>
+        <div class="row">
+          <label class="toggle"><input type="checkbox" id="useWeights" /> Custom weights</label>
+        </div>
+        <div id="strategies"></div>
+      </div>
+      <div class="card">
+        <div class="row">
+          <span>Top N results</span>
+          <input type="number" id="topN" value="15" min="1" max="100" />
+        </div>
+        <div class="row">
+          <label class="toggle" for="deepFund">Deep fundamentals (P&amp;L, balance sheet)</label>
+          <input type="checkbox" id="deepFund" checked />
+        </div>
+        <button class="scan" id="scanBtn">Scan</button>
+        <div class="hint" id="hint">Select at least one category and one strategy.</div>
+      </div>
+    </div>
+    <!-- RIGHT: results -->
+    <div>
+      <div id="status"></div>
+      <div id="results">
+        <div class="card empty">Configure your scan on the left, then press <b>Scan</b>.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const API = "/v1";
+let UNIVERSES = [], STRATEGIES = [];
+
+const fmt = (v, d = 2) => (v === null || v === undefined || isNaN(v)) ? "-" : Number(v).toFixed(d);
+
+async function loadOptions() {
+  try {
+    const [u, s] = await Promise.all([
+      fetch(`${API}/universes`).then(r => r.json()),
+      fetch(`${API}/strategies`).then(r => r.json()),
+    ]);
+    UNIVERSES = u; STRATEGIES = s;
+    renderUniverses(); renderStrategies();
+  } catch (e) {
+    document.getElementById("universes").innerHTML = `<div class="err">Failed to load options: ${e}</div>`;
+  }
+}
+
+function renderUniverses() {
+  document.getElementById("universes").innerHTML = UNIVERSES.map(u => `
+    <label class="opt" data-uni="${u.code}">
+      <input type="checkbox" value="${u.code}" class="uni-cb" />
+      <span class="label"><span class="name">${u.name}</span><span class="desc">${u.description}</span></span>
+      <span class="count">${u.stock_count}</span>
+    </label>`).join("");
+  bindSel(".uni-cb");
+}
+
+function renderStrategies() {
+  document.getElementById("strategies").innerHTML = STRATEGIES.map(s => `
+    <label class="opt" data-strat="${s.key}">
+      <input type="checkbox" value="${s.key}" class="strat-cb" />
+      <span class="label"><span class="name">${s.name}</span><span class="desc">${s.description}</span></span>
+      <span class="strat-weight"><input type="range" min="1" max="100" value="50" class="wt" /><span class="wval">50</span></span>
+    </label>`).join("");
+  bindSel(".strat-cb");
+  document.querySelectorAll(".wt").forEach(r => r.addEventListener("input", e => {
+    e.target.parentElement.querySelector(".wval").textContent = e.target.value;
+    e.preventDefault();
+  }));
+  document.querySelectorAll(".strat-weight").forEach(w => w.addEventListener("click", e => e.preventDefault()));
+}
+
+function bindSel(sel) {
+  document.querySelectorAll(sel).forEach(cb => cb.addEventListener("change", () => {
+    cb.closest(".opt").classList.toggle("sel", cb.checked);
+    updateHint();
+  }));
+}
+
+document.getElementById("useWeights").addEventListener("change", e => {
+  document.querySelectorAll(".strat-weight").forEach(w => w.classList.toggle("show", e.target.checked));
+});
+document.getElementById("deepFund").addEventListener("change", updateHint);
+
+function selected(sel) { return [...document.querySelectorAll(sel + ":checked")].map(c => c.value); }
+
+function updateHint() {
+  const unis = selected(".uni-cb"), strats = selected(".strat-cb");
+  const total = UNIVERSES.filter(u => unis.includes(u.code)).reduce((a, u) => a + u.stock_count, 0);
+  const hint = document.getElementById("hint");
+  if (!unis.length || !strats.length) { hint.textContent = "Select at least one category and one strategy."; return; }
+  const deep = document.getElementById("deepFund").checked;
+  let note = `${total} stocks to scan.`;
+  if (deep && total > 100) {
+    const mins = Math.ceil(total * 1.2 / 60);
+    note += ` Deep fundamentals on — first run ~${mins} min (cached after). Uncheck for a faster technical-only scan.`;
+  } else {
+    note += " Larger universes take longer (API rate limits).";
+  }
+  hint.textContent = note;
+}
+
+async function runScan() {
+  const unis = selected(".uni-cb"), strats = selected(".strat-cb");
+  if (!unis.length || !strats.length) return;
+  const topN = parseInt(document.getElementById("topN").value) || 15;
+
+  let blend = null;
+  if (document.getElementById("useWeights").checked) {
+    blend = {};
+    strats.forEach(k => {
+      const slider = document.querySelector(`.opt[data-strat="${k}"] .wt`);
+      blend[k] = slider ? parseFloat(slider.value) : 50;
+    });
+  }
+  const deepFund = document.getElementById("deepFund").checked;
+  const body = { universes: unis, strategies: strats, top_n: topN, strategy_blend: blend, deep_fundamentals: deepFund };
+
+  const btn = document.getElementById("scanBtn");
+  btn.disabled = true; btn.textContent = "Scanning...";
+  document.getElementById("results").innerHTML = "";
+  setStatus(`<div class="card"><div class="spinner"></div><div style="text-align:center;color:var(--muted)">Scanning ${unis.join(", ")} — this can take a few minutes for large universes.</div></div>`);
+
+  try {
+    const enq = await fetch(`${API}/scan/async`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }).then(r => r.json());
+    if (!enq.job_id) throw new Error(JSON.stringify(enq));
+    await pollJob(enq.job_id);
+  } catch (e) {
+    setStatus(""); document.getElementById("results").innerHTML = `<div class="err">Scan failed: ${e.message || e}</div>`;
+  } finally {
+    btn.disabled = false; btn.textContent = "Scan";
+  }
+}
+
+async function pollJob(jobId) {
+  for (let i = 0; i < 600; i++) {
+    await new Promise(r => setTimeout(r, 2000));
+    const st = await fetch(`${API}/jobs/${jobId}`).then(r => r.json());
+    if (st.status === "done") { setStatus(""); render(st.result); return; }
+    if (st.status === "failed") throw new Error(st.error || "job failed");
+  }
+  throw new Error("timed out waiting for scan");
+}
+
+function setStatus(html) { document.getElementById("status").innerHTML = html; }
+
+function render(res) {
+  const regimeClass = res.regime === "bull" ? "bull" : res.regime === "bear" ? "bear" : "sideways";
+  const macro = res.macro ? `<div class="stat"><div class="k">Macro risk-on</div><div class="v">${fmt(res.macro.risk_on_score)} <span class="pill ${regimeClass}">${res.macro.regime_label}</span></div></div>` : "";
+  const banner = `<div class="banner">
+    <div class="stat"><div class="k">Regime</div><div class="v"><span class="pill ${regimeClass}">${res.regime}</span></div></div>
+    <div class="stat"><div class="k">Scored</div><div class="v">${res.scored_count}</div></div>
+    <div class="stat"><div class="k">Excluded</div><div class="v">${res.excluded_count}</div></div>
+    <div class="stat"><div class="k">Universe</div><div class="v">${res.universe_size}</div></div>
+    ${macro}
+  </div>`;
+
+  const downloads = `<div class="downloads">
+    <a class="btn-dl" href="${API}/scan/${res.scan_id}/download/csv">⬇ CSV</a>
+    <a class="btn-dl" href="${API}/scan/${res.scan_id}/download/pdf">⬇ PDF</a>
+  </div>`;
+
+  const maxScore = Math.max(...res.ranked.map(r => r.composite_score), 1);
+  const rows = res.ranked.map(r => `
+    <tr>
+      <td>${r.rank}</td>
+      <td class="l sym">${r.symbol}</td>
+      <td class="l">${r.name || ""}</td>
+      <td class="l">${r.sector || ""}</td>
+      <td>${fmt(r.composite_score)}<span class="scorebar" style="width:${Math.round(r.composite_score / maxScore * 40)}px"></span></td>
+      <td>${fmt(r.fund_score)}</td>
+      <td>${fmt(r.tech_score)}</td>
+      <td>${fmt(r.sent_score)}</td>
+      <td class="v-${r.verdict || 'HOLD'}">${r.verdict || "-"}</td>
+      <td class="l">${r.entry_zone || "-"}</td>
+      <td>${fmt(r.stop_loss)}</td>
+      <td>${fmt(r.target_1)}</td>
+      <td>${fmt(r.target_2)}</td>
+      <td>${fmt(r.risk_reward)}</td>
+    </tr>`).join("");
+
+  const table = res.ranked.length ? `<div class="scroll"><table>
+    <thead><tr>
+      <th>#</th><th class="l">Symbol</th><th class="l">Name</th><th class="l">Sector</th>
+      <th>Composite</th><th>Fund</th><th>Tech</th><th>Sent</th><th>Verdict</th>
+      <th class="l">Entry zone</th><th>Stop</th><th>T1</th><th>T2</th><th>R:R</th>
+    </tr></thead><tbody>${rows}</tbody></table></div>`
+    : `<div class="card empty">No stocks passed the filters for this selection.</div>`;
+
+  const heat = (res.sector_heatmap || []).length ? `<div class="card"><h2>Sector heatmap (shortlist)</h2>${
+    res.sector_heatmap.map(h => `<div class="heat-row">
+      <div class="hname">${h.sector}</div>
+      <div class="hbarwrap"><div class="hbar" style="width:${h.pct}%"></div></div>
+      <div class="hpct">${fmt(h.pct, 1)}% (${h.count})</div>
+    </div>`).join("")
+  }${res.concentration_warning ? `<div class="err" style="margin-top:12px">${res.concentration_warning}</div>` : ""}</div>` : "";
+
+  document.getElementById("results").innerHTML =
+    banner + downloads + table + heat +
+    `<div class="disclaimer">${res.disclaimer || ""}</div>`;
+}
+
+document.getElementById("scanBtn").addEventListener("click", runScan);
+loadOptions();
+</script>
+</body>
+</html>
