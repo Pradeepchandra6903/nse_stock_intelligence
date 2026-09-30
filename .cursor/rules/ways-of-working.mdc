@@ -1,0 +1,42 @@
+---
+description: Mandatory TDD workflow and incremental development process for all implementation work
+alwaysApply: true
+---
+
+# Ways of Working — Mandatory
+
+## TDD Cycle (non-negotiable)
+
+1. **Write a failing test first** — no implementation code exists yet
+2. **Implement the minimal code** that makes only that test pass
+3. **Refactor** — clean up while keeping all tests green
+
+> Never write implementation before a test exists. If no test framework is set up, set it up first.
+
+## Work in Very Small Steps
+
+- One logical change per step (one function, one endpoint, one model field)
+- Each step must be independently committable
+- Do NOT generate full solutions in one shot
+
+## After Every Step — Stop and Report
+
+Before moving to the next step, always:
+
+1. State clearly what was done
+2. Show the test that was written (red → green)
+3. Suggest a small, specific git commit message
+4. **Ask for confirmation** before proceeding to the next step
+
+## Clarification Over Assumption
+
+- If a spec is ambiguous or missing detail → **ask** before writing any code
+- If two valid approaches exist → present trade-offs and ask which to use
+- Never assume business logic (scoring weights, thresholds, field names, API contracts)
+
+## Design Principles
+
+- Prefer simple, readable, maintainable code over clever code
+- Follow clean architecture: separate data access, business logic, API layer
+- Keep functions small (≤ 20 lines), single-responsibility
+- No side effects in pure logic functions

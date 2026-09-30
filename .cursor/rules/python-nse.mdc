@@ -1,0 +1,47 @@
+---
+description: Python coding standards for the NSE Stock Intelligence project
+globs: **/*.py
+alwaysApply: false
+---
+
+# Python Standards — NSE Stock Intelligence
+
+## Project Stack
+- Python 3.11+, FastAPI, Pydantic v2, SQLAlchemy 2, Typer, pytest + pytest-asyncio
+- Linter: `ruff` (line length 100, target py311)
+
+## Typing
+- All functions must have full type annotations
+- Use `from __future__ import annotations` at the top of every file
+- Prefer `list[str]` over `List[str]`, `dict[str, int]` over `Dict[str, int]`
+
+## Async Rules
+- Fyers API calls and DB operations must be `async`
+- Never call `asyncio.run()` inside application code; only in CLI entry points
+- Use `httpx.AsyncClient` for all HTTP calls inside coroutines
+
+## Error Handling
+```python
+# ❌ BAD — swallowed exception
+except Exception:
+    pass
+
+# ✅ GOOD — log + re-raise or return structured error
+except FyersAPIError as exc:
+    logger.exception("Fyers data fetch failed for %s", symbol)
+    raise DataUnavailableError(symbol) from exc
+```
+
+## Layer Boundaries
+| Layer | Location | Rule |
+|-------|----------|------|
+| API routes | `app/api/v1/` | Thin — validate input, call service, return response |
+| Services / orchestrators | `app/core/`, `app/services/` | Business logic only, no HTTP/DB details |
+| Integrations | `app/integrations/` | External I/O only, no scoring logic |
+| Engines | `app/engines/` | Pure scoring/filtering — no I/O |
+
+## Tests
+- Unit tests live in `tests/unit/`, integration tests in `tests/integration/`
+- Use `pytest-asyncio` with `asyncio_mode = "auto"` (already configured)
+- Mock external I/O with `respx` for HTTP, `unittest.mock` for Fyers SDK
+- Test file name mirrors source: `app/engines/scoring.py` → `tests/unit/test_scoring.py`

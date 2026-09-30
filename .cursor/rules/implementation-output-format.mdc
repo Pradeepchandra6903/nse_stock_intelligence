@@ -1,0 +1,60 @@
+---
+description: Required output format for every implementation step — test first, then minimal code, then commit suggestion
+alwaysApply: true
+---
+
+# Implementation Step Output Format
+
+Every implementation step MUST follow this exact structure:
+
+---
+
+## Step N — [Short description of what this step does]
+
+### What this step covers
+One sentence explaining the single logical change being made.
+
+### Test (failing — write this first)
+```python
+# tests/unit/test_<module>.py
+def test_<behaviour>():
+    # arrange
+    ...
+    # act
+    result = ...
+    # assert
+    assert result == expected
+```
+
+### Run test to confirm it fails
+```bash
+pytest tests/unit/test_<module>.py::test_<behaviour> -v
+```
+
+### Minimal implementation
+```python
+# app/<layer>/<module>.py  — only the code needed to pass the test above
+```
+
+### Refactor (if applicable)
+Only after the test is green. Note what was cleaned up and why.
+
+### Suggested commit message
+```
+<type>(<scope>): <short description>
+
+Example: feat(scoring): add percentile normalisation for PE ratio
+```
+
+---
+
+## Commit Types
+- `feat` — new behaviour
+- `fix` — bug fix
+- `test` — adding/fixing tests only
+- `refactor` — no behaviour change
+- `chore` — config, tooling, deps
+
+## Waiting for Confirmation
+End every step with:
+> **Ready for Step N+1?** Briefly describe what the next step will be, then wait for approval.
