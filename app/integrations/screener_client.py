@@ -11,6 +11,7 @@ import pandas as pd
 from bs4 import BeautifulSoup, Tag
 
 from app.config import settings
+from app.integrations.screener_result_layer import apply_standalone_layer, needs_standalone_layer
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +105,9 @@ class ScreenerClient:
                     if resp.status_code == 429:
                         await asyncio.sleep(2 ** attempt * 2)
                         continue
+                    on_standalone = False
                     if resp.status_code == 404:
+                        on_standalone = True
                         url_standalone = f"https://www.screener.in/company/{slug}/"
                         resp = await client.get(url_standalone, headers=headers)
                     if resp.status_code != 200:
@@ -112,7 +115,14 @@ class ScreenerClient:
                         _failed_cache[cache_key] = time.time()
                         return {}
 
-                    return self._parse_page(symbol, resp.text)
+                    parsed = self._parse_page(symbol, resp.text)
+                    if needs_standalone_layer(parsed) and not on_standalone:
+                        standalone_url = f"https://www.screener.in/company/{slug}/"
+                        standalone_resp = await client.get(standalone_url, headers=headers)
+                        if standalone_resp.status_code == 200:
+                            repaired = self._parse_page(symbol, standalone_resp.text)
+                            parsed = apply_standalone_layer(parsed, repaired)
+                    return parsed
                 except Exception as e:
                     logger.warning("Screener fetch %s attempt %s: %s", symbol, attempt, e)
                     await asyncio.sleep(2 ** attempt)
