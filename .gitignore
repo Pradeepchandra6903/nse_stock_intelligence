@@ -6,10 +6,9 @@ venv/
 *.egg-info/
 dist/
 build/
-data/cache/*
-!data/cache/.gitkeep
-outputs/*
-!outputs/.gitkeep
+data/cache/
+outputs/
+.playwright-mcp/
 *.parquet
 *.db
 fyers_token.json
