@@ -141,6 +141,64 @@ def deep_value(
 
 
 @app.command()
+def institutional_screen(
+    preset: str = typer.Option(
+        "quality_accumulation",
+        help="quality_accumulation | garp | institutional_accumulation",
+    ),
+    universes: str = typer.Option("A", help="Comma-separated universe codes: A,B,C,D"),
+    min_sector_peers: int = typer.Option(
+        5, min=1, help="Eligible peers needed before sector-relative percentiles are used"
+    ),
+    show_rejected: int = typer.Option(
+        15, min=0, help="How many rejected names to print with their failed gates"
+    ),
+    csv: bool = typer.Option(True, "--csv/--no-csv", help="Write the detailed CSV to outputs/"),
+) -> None:
+    """Institutional scanner presets: conservative safety gates + sector-relative ranking."""
+    from app.engines.institutional_screen import PRESET_NAMES, GateConfig
+    from app.services import institutional_screen_runner as runner_mod
+
+    if preset not in PRESET_NAMES:
+        raise typer.BadParameter(f"preset must be one of {', '.join(PRESET_NAMES)}")
+    setup_logging()
+    codes = [u.strip().upper() for u in universes.split(",") if u.strip()]
+    config = GateConfig(min_sector_peers=min_sector_peers)
+    run = asyncio.run(runner_mod.run_institutional_screen(preset, codes, config, export_csv=csv))
+    _print_institutional_run(run, show_rejected)
+
+
+def _print_institutional_run(run, show_rejected: int) -> None:
+    eligible, rejected = run.eligible, run.rejected
+    console.print(
+        f"\n[bold]{run.preset}[/bold] on {','.join(run.universes)}: "
+        f"{len(run.results)} screened, {len(eligible)} eligible, "
+        f"{len(rejected)} rejected, {len(run.skipped)} skipped (no data)"
+    )
+    if eligible:
+        table = Table(title=f"Eligible — ranked ({run.preset})")
+        for col in ("Rank", "Symbol", "Sector", "Score", "Scope", "Components", "Missing"):
+            table.add_column(col)
+        for r in eligible:
+            comps = " ".join(f"{k}={v:.0f}" for k, v in r.components.items())
+            table.add_row(
+                str(r.rank), r.symbol, r.sector, f"{r.score:.1f}", r.scoring_scope or "",
+                comps, ";".join(r.missing_fields),
+            )
+        console.print(table)
+    if rejected and show_rejected:
+        table = Table(title=f"Rejected (first {min(show_rejected, len(rejected))}) — failed gates")
+        table.add_column("Symbol", style="yellow")
+        table.add_column("Sector")
+        table.add_column("Failed gates")
+        for r in rejected[:show_rejected]:
+            table.add_row(r.symbol, r.sector, ";".join(r.failed_gates))
+        console.print(table)
+    if run.csv_path:
+        console.print(f"\nFull results: {run.csv_path}")
+
+
+@app.command()
 def universes() -> None:
     """List available universes."""
     from app.engines.universe_loader import UniverseLoader

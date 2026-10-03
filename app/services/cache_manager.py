@@ -45,9 +45,22 @@ class CacheManager:
         expires = datetime.fromisoformat(row[0])
         return datetime.utcnow() < expires
 
+    def fetched_at(self, symbol: str, dataset: str) -> str | None:
+        """ISO timestamp of the last successful put, or None when never cached."""
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT fetched_at FROM symbol_cache_meta WHERE symbol=? AND dataset=?",
+                (symbol, dataset),
+            ).fetchone()
+        return row[0] if row else None
+
     def get(self, symbol: str, dataset: str) -> Any | None:
         if not self.is_fresh(symbol, dataset):
             return None
+        return self.get_stale(symbol, dataset)
+
+    def get_stale(self, symbol: str, dataset: str) -> Any | None:
+        """Read the cached blob regardless of TTL; None when nothing is on disk."""
         if dataset == "price":
             path = self._parquet_path(symbol, dataset)
             if not path.exists():

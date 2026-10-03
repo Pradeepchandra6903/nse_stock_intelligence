@@ -1,0 +1,16 @@
+---
+description: Keep UNDERSTAND.md current so a new chat can load the project from that file
+alwaysApply: true
+---
+
+# Project understanding file
+
+`UNDERSTAND.md` at the repo root is the handoff document. New chats are expected to be given that file.
+
+When you change behavior, data shape, an API, a CLI command, a filter, a score, a cache rule, or which file owns a step:
+
+1. Update the matching section in `UNDERSTAND.md` in the same session.
+2. Add one line to the Changelog (newest first) and set **Last updated** to today.
+3. Do not record a plan or an unused field as if it already runs.
+
+Read `UNDERSTAND.md` before a non-trivial change if it is not already in context. If it disagrees with the code, trust the code and fix the file.

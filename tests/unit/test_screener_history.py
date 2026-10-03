@@ -79,3 +79,11 @@ def test_pe_series_from_chart():
 def test_pe_series_from_chart_empty_payload():
     assert pe_series_from_chart({}) == []
     assert pe_series_from_chart({"datasets": []}) == []
+
+
+def test_screener_slug_matches_the_live_company_path():
+    client = ScreenerClient()
+    assert client._screener_slug("M&M") == "M&M"
+    assert client._screener_slug("M&MFIN") == "M&MFIN"
+    assert client._screener_slug("NAM-INDIA") == "NAM-INDIA"
+    assert client._screener_slug("HEG") == "HEGAM"

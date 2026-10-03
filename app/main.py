@@ -9,7 +9,17 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
-from app.api.v1 import alerts, backtest, jobs, ml, scan, strategies, universe, watchlist
+from app.api.v1 import (
+    alerts,
+    backtest,
+    institutional,
+    jobs,
+    ml,
+    scan,
+    strategies,
+    universe,
+    watchlist,
+)
 from app.utils import setup_logging
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -44,6 +54,7 @@ app.include_router(watchlist.router, prefix="/v1")
 app.include_router(ml.router, prefix="/v1")
 app.include_router(alerts.router, prefix="/v1")
 app.include_router(backtest.router, prefix="/v1")
+app.include_router(institutional.router, prefix="/v1")
 
 
 @app.get("/health")

@@ -11,6 +11,7 @@ import pandas as pd
 from bs4 import BeautifulSoup, Tag
 
 from app.config import settings
+from app.integrations.screener_ratio_layer import extract_extended_ratios
 from app.integrations.screener_result_layer import apply_standalone_layer, needs_standalone_layer
 
 logger = logging.getLogger(__name__)
@@ -22,10 +23,8 @@ USER_AGENTS = [
 ]
 
 SYMBOL_SLUG_MAP: dict[str, str] = {
-    "M&M": "MM",
-    "M&MFIN": "MMFIN",
     "L&TFH": "LTFH",
-    "NAM-INDIA": "NAMINDIA",
+    "HEG": "HEGAM",
 }
 
 _SECTION_HEADINGS = {
@@ -136,7 +135,7 @@ class ScreenerClient:
             "symbol": symbol,
             "name": self._extract_name(soup),
             "sector": self._extract_sector(soup),
-            "ratios": self._extract_top_ratios(soup),
+            "ratios": self._merge_extended_ratios(soup),
             "shareholding": self._extract_shareholding(soup),
             "shareholding_history": self._extract_shareholding_history(soup),
             "company_id": self._extract_company_id(soup),
@@ -197,6 +196,15 @@ class ScreenerClient:
             if "/market/" in href:
                 return a.get_text(strip=True)
         return "Unknown"
+
+    def _merge_extended_ratios(self, soup: BeautifulSoup) -> dict[str, float | None]:
+        """Keep the existing ratio parse, and fill gaps from the public page."""
+        ratios = self._extract_top_ratios(soup)
+        extended = extract_extended_ratios(soup)
+        for key, value in extended.items():
+            if ratios.get(key) is None:
+                ratios[key] = value
+        return ratios
 
     def _extract_top_ratios(self, soup: BeautifulSoup) -> dict[str, float | None]:
         ratios: dict[str, float | None] = {}

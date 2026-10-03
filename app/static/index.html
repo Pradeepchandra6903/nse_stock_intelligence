@@ -115,6 +115,23 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   .err { background: rgba(255,77,109,0.12); border: 1px solid var(--sell); color: #ffd0d8; padding: 12px 14px; border-radius: 10px; margin-bottom: 16px; }
   .disclaimer { color: var(--muted); font-size: 11px; margin-top: 18px; }
+  /* Institutional scanner presets (separate section) */
+  .section-title { display: flex; align-items: baseline; gap: 12px; margin: 36px 0 14px; padding-top: 24px; border-top: 1px solid var(--border); }
+  .section-title h2 { font-size: 16px; margin: 0; }
+  .section-title .tag { color: var(--muted); font-size: 12px; }
+  .inst-grid { display: grid; grid-template-columns: 360px 1fr; gap: 24px; align-items: start; }
+  @media (max-width: 980px) { .inst-grid { grid-template-columns: 1fr; } }
+  .opt.preset { align-items: flex-start; }
+  .opt.preset .desc { display: block; margin-top: 2px; line-height: 1.35; }
+  .gatelist { color: var(--muted); font-size: 11px; margin-top: 6px; }
+  .chip { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; margin: 1px 2px 1px 0; border: 1px solid var(--border); background: var(--panel-2); }
+  .chip.fail { border-color: rgba(255,107,107,0.5); color: #ffb3b3; }
+  .chip.waive { border-color: rgba(242,201,76,0.5); color: var(--hold); }
+  .chip.miss { border-color: rgba(147,160,189,0.5); color: var(--muted); }
+  .pos { color: var(--buy); }
+  .neg { color: var(--sell); }
+  .inst-rejected summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 10px 0; }
+  .comp { font-size: 11px; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -155,6 +172,38 @@
       <div id="status"></div>
       <div id="results">
         <div class="card empty">Configure your scan on the left, then press <b>Scan</b>.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Institutional scanner presets: independent of the strategy scan above -->
+  <div class="section-title">
+    <h2>Institutional scanner presets</h2>
+    <span class="tag">Conservative safety gates &middot; sector-relative ranking &middot; every result explains itself</span>
+  </div>
+  <div class="inst-grid">
+    <div>
+      <div class="card">
+        <h2><span class="step-num">1</span>Preset</h2>
+        <div id="instPresets"><div class="hint">Loading presets...</div></div>
+      </div>
+      <div class="card">
+        <h2><span class="step-num">2</span>Stock category</h2>
+        <div id="instUniverses"></div>
+      </div>
+      <div class="card">
+        <div class="row">
+          <span>Min peers for sector ranking</span>
+          <input type="number" id="instPeers" value="5" min="1" max="50" />
+        </div>
+        <button class="scan" id="instBtn">Run preset</button>
+        <div class="hint" id="instHint">Uses the cached Screener (15-day) and Fyers (24-hour) data; a cold cache is slow.</div>
+      </div>
+    </div>
+    <div>
+      <div id="instStatus"></div>
+      <div id="instResults">
+        <div class="card empty">Pick a preset and a category, then press <b>Run preset</b>.</div>
       </div>
     </div>
   </div>
@@ -338,6 +387,144 @@ function render(res) {
 
 document.getElementById("scanBtn").addEventListener("click", runScan);
 loadOptions();
+
+/* ---------------- Institutional scanner presets (separate from the scan above) ---------------- */
+const INST = { presets: [], gateConfig: {}, universes: [] };
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const signed = (v, d = 2) => (v === null || v === undefined || isNaN(v)) ? "-"
+  : `<span class="${v > 0 ? "pos" : v < 0 ? "neg" : ""}">${v > 0 ? "+" : ""}${Number(v).toFixed(d)}</span>`;
+const chips = (list, cls) => (list || []).length ? list.map(g => `<span class="chip ${cls}">${esc(g)}</span>`).join("") : "-";
+
+async function loadInstOptions() {
+  try {
+    const [cat, unis] = await Promise.all([
+      fetch(`${API}/institutional-screen/presets`).then(r => r.json()),
+      fetch(`${API}/universes`).then(r => r.json()),
+    ]);
+    INST.presets = cat.presets; INST.gateConfig = cat.gate_config; INST.universes = unis;
+    renderInstPresets(); renderInstUniverses();
+  } catch (e) {
+    document.getElementById("instPresets").innerHTML = `<div class="err">Failed to load presets: ${esc(e)}</div>`;
+  }
+}
+
+function renderInstPresets() {
+  const g = INST.gateConfig;
+  const common = `growth 3Y &gt; ${g.min_growth_3y}% (sales &amp; profit), ROE &ge; ${g.min_roe}%, ROCE &ge; ${g.min_roce}%, ` +
+    `D/E &le; ${g.max_debt_to_equity} (non-BFSI), pledging &le; ${g.max_pledging}%, ` +
+    `avg traded value &ge; ₹${(g.min_daily_value_inr / 1e7).toFixed(0)} Cr, history &ge; ${g.min_history_days} bars`;
+  document.getElementById("instPresets").innerHTML = INST.presets.map((p, i) => `
+    <label class="opt preset ${i === 0 ? "sel" : ""}">
+      <input type="radio" name="instPreset" value="${esc(p.name)}" ${i === 0 ? "checked" : ""} />
+      <span class="label">
+        <span class="name">${esc(p.name)}</span>
+        <span class="desc">${esc(p.description)}</span>
+        <span class="gatelist">Weights: ${Object.entries(p.weights).map(([k, w]) => `${esc(k)} ${(w * 100).toFixed(0)}%`).join(" · ")}</span>
+      </span>
+    </label>`).join("") + `<div class="gatelist">Common gates: ${common}. BFSI waives D/E, ROCE and OCF gates.</div>`;
+  document.querySelectorAll('input[name="instPreset"]').forEach(r => r.addEventListener("change", () => {
+    document.querySelectorAll(".opt.preset").forEach(o => o.classList.toggle("sel", o.querySelector("input").checked));
+  }));
+}
+
+function renderInstUniverses() {
+  document.getElementById("instUniverses").innerHTML = INST.universes.map((u, i) => `
+    <label class="opt ${i === 0 ? "sel" : ""}">
+      <input type="checkbox" value="${esc(u.code)}" class="inst-uni-cb" ${i === 0 ? "checked" : ""} />
+      <span class="label"><span class="name">${esc(u.name)}</span><span class="desc">${esc(u.description)}</span></span>
+      <span class="count">${u.stock_count}</span>
+    </label>`).join("");
+  document.querySelectorAll(".inst-uni-cb").forEach(cb => cb.addEventListener("change", () => {
+    cb.closest(".opt").classList.toggle("sel", cb.checked);
+  }));
+}
+
+async function runInstScreen() {
+  const preset = (document.querySelector('input[name="instPreset"]:checked') || {}).value;
+  const unis = selected(".inst-uni-cb");
+  const hint = document.getElementById("instHint");
+  if (!preset || !unis.length) { hint.textContent = "Pick a preset and at least one category."; return; }
+  const peers = parseInt(document.getElementById("instPeers").value) || 5;
+  const btn = document.getElementById("instBtn");
+  btn.disabled = true; btn.textContent = "Running...";
+  document.getElementById("instResults").innerHTML = "";
+  document.getElementById("instStatus").innerHTML =
+    `<div class="card"><div class="spinner"></div><div style="text-align:center;color:var(--muted)">Running ${esc(preset)} on ${unis.join(", ")} from cache...</div></div>`;
+  try {
+    const resp = await fetch(`${API}/institutional-screen`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ preset, universes: unis, min_sector_peers: peers }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(JSON.stringify(data.detail || data));
+    document.getElementById("instStatus").innerHTML = "";
+    renderInst(data);
+  } catch (e) {
+    document.getElementById("instStatus").innerHTML = "";
+    document.getElementById("instResults").innerHTML = `<div class="err">Preset run failed: ${esc(e.message || e)}</div>`;
+  } finally {
+    btn.disabled = false; btn.textContent = "Run preset";
+  }
+}
+
+function instRow(r) {
+  const raw = r.raw || {}, c = r.components || {};
+  const comps = Object.entries(c).map(([k, v]) => `${esc(k)} ${fmt(v, 0)}`).join(" · ");
+  return `<tr>
+    <td>${r.rank}</td>
+    <td class="l sym">${esc(r.symbol)}</td>
+    <td class="l">${esc(r.sector)}</td>
+    <td>${fmt(r.score, 1)}<span class="scorebar" style="width:${Math.round((r.score || 0) * 0.4)}px"></span><div class="comp">${comps}</div></td>
+    <td>${esc(r.scoring_scope)}</td>
+    <td>${signed(raw.institutional_holding_change)}</td>
+    <td>${signed(raw.institutional_holding_change_3y)}</td>
+    <td>${fmt(raw.sales_growth_3y, 0)}</td>
+    <td>${fmt(raw.profit_growth_3y, 0)}</td>
+    <td>${fmt(raw.roe, 1)}</td>
+    <td>${fmt(raw.roce, 1)}</td>
+    <td>${fmt(raw.pe, 1)}</td>
+    <td>${fmt(raw.pb, 1)}</td>
+    <td>${fmt(raw.peg_calc, 2)}</td>
+    <td>${fmt(raw.debt_to_equity_used, 2)}</td>
+    <td class="l">${chips(r.waived_gates, "waive")}</td>
+    <td class="l">${chips(r.missing_fields, "miss")}</td>
+  </tr>`;
+}
+
+function renderInst(res) {
+  const n = res.counts;
+  const banner = `<div class="banner">
+    <div class="stat"><div class="k">Preset</div><div class="v">${esc(res.preset)}</div></div>
+    <div class="stat"><div class="k">Screened</div><div class="v">${n.screened}</div></div>
+    <div class="stat"><div class="k">Eligible</div><div class="v pos">${n.eligible}</div></div>
+    <div class="stat"><div class="k">Rejected</div><div class="v">${n.rejected}</div></div>
+    <div class="stat"><div class="k">Skipped (no data)</div><div class="v">${n.skipped}</div></div>
+    <div class="stat"><div class="k">Run at</div><div class="v" style="font-size:13px">${esc(res.run_at)}</div></div>
+  </div>`;
+  const vintage = res.eligible[0]?.data_vintage || res.rejected[0]?.data_vintage;
+  const meta = `<div class="hint" style="text-align:left;margin:0 0 12px">${vintage ? `Data vintage (first row): ${esc(vintage)}. ` : ""}${res.csv_path ? `CSV: ${esc(res.csv_path)}` : ""}</div>`;
+
+  const table = res.eligible.length ? `<div class="scroll"><table>
+    <thead><tr>
+      <th>#</th><th class="l">Symbol</th><th class="l">Sector</th><th>Score</th><th>Scope</th>
+      <th>FII+DII QoQ</th><th>FII+DII 3Y</th><th>Sales 3Y%</th><th>Profit 3Y%</th><th>ROE</th><th>ROCE</th>
+      <th>P/E</th><th>P/B</th><th>PEG</th><th>D/E</th><th class="l">Waived (BFSI)</th><th class="l">Missing</th>
+    </tr></thead><tbody>${res.eligible.map(instRow).join("")}</tbody></table></div>`
+    : `<div class="card empty">No stock passed every gate for this preset. Expand the rejected list to see which gates failed.</div>`;
+
+  const rejected = res.rejected.length ? `<details class="card inst-rejected"><summary>Rejected: ${res.rejected.length} names — failed gates</summary>
+    <div class="scroll"><table><thead><tr><th class="l">Symbol</th><th class="l">Sector</th><th class="l">Failed gates</th><th class="l">Missing</th></tr></thead>
+    <tbody>${res.rejected.map(r => `<tr><td class="l sym">${esc(r.symbol)}</td><td class="l">${esc(r.sector)}</td>
+      <td class="l">${chips(r.failed_gates, "fail")}</td><td class="l">${chips(r.missing_fields, "miss")}</td></tr>`).join("")}</tbody></table></div></details>` : "";
+
+  const skipped = res.skipped.length ? `<div class="hint" style="text-align:left">Skipped (no fundamentals): ${res.skipped.map(s => esc(s.symbol)).join(", ")}</div>` : "";
+
+  document.getElementById("instResults").innerHTML =
+    banner + meta + table + rejected + skipped + `<div class="disclaimer">${esc(res.disclaimer || "")}</div>`;
+}
+
+document.getElementById("instBtn").addEventListener("click", runInstScreen);
+loadInstOptions();
 </script>
 </body>
 </html>

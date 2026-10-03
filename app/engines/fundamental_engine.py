@@ -9,6 +9,31 @@ from app.utils import cagr, safe_float
 
 logger = logging.getLogger(__name__)
 
+_GROWTH_PERIODS = ("10y", "5y", "3y", "1y", "ttm", "last_year")
+_HISTORY_SUFFIXES = tuple(f"_{p}" for p in _GROWTH_PERIODS)
+
+# Extended Screener fields passed through verbatim (same key in and out).
+_PASSTHROUGH_KEYS: tuple[str, ...] = (
+    "market_cap",
+    "current_price",
+    "high_price",
+    "low_price",
+    "book_value",
+    "face_value",
+    *(f"sales_growth_{p}" for p in _GROWTH_PERIODS),
+    *(f"profit_growth_{p}" for p in _GROWTH_PERIODS),
+    *(f"price_cagr_{p}" for p in _GROWTH_PERIODS),
+    *(f"roe_{p}" for p in _GROWTH_PERIODS),
+    "fii_holding",
+    "dii_holding",
+    "fii_holding_change",
+    "dii_holding_change",
+    "promoter_holding_change",
+    "fii_holding_change_3y",
+    "dii_holding_change_3y",
+    "promoter_holding_change_3y",
+)
+
 
 class FundamentalEngine:
     def parse(self, fundamentals: dict[str, Any]) -> dict[str, float]:
@@ -20,7 +45,7 @@ class FundamentalEngine:
 
         out: dict[str, float] = {
             "pe": self._ratio(ratios, ["stock_p/e", "stock_p.e", "p/e", "pe"]),
-            "pb": self._ratio(ratios, ["price_to_book", "p/b", "pb", "book_value"]),
+            "pb": self._price_to_book(ratios),
             "roe": self._ratio(ratios, ["roe", "return_on_equity"]),
             "roce": self._ratio(ratios, ["roce"]),
             "debt_to_equity": self._ratio(ratios, ["debt_to_equity", "debt / equity"]),
@@ -32,6 +57,8 @@ class FundamentalEngine:
             "ev_ebitda": self._ratio(ratios, ["ev/ebitda", "ev_ebitda"]),
             "peg": self._ratio(ratios, ["peg_ratio", "peg"]),
         }
+        out.update(self._passthrough(ratios))
+        out.update(self._institutional_holding(out))
 
         pnl = fundamentals.get("pnl", [])
         rev_vals: list[float] = []
@@ -142,6 +169,51 @@ class FundamentalEngine:
             out["current_ratio_calc"] = round(ca_vals[-1] / cl_vals[-1], 2)
         if ca_vals and cl_vals:
             out["working_capital"] = ca_vals[-1] - cl_vals[-1]
+        self._leverage(bs, debt_vals, out)
+
+    def _leverage(self, bs: list[dict], debt_vals: list[float], out: dict[str, float]) -> None:
+        """Shareholder equity = Equity Capital + Reserves; D/E from borrowings over that.
+
+        The legacy ``net_worth`` key keeps its old meaning (first 'Equity' row,
+        which on Screener is paid-up equity capital), so this is additive.
+        """
+        capital = self._extract_series(bs, ["Equity Capital", "Share Capital"])
+        reserves = self._extract_series(bs, ["Reserves"])
+        if not capital and not reserves:
+            return
+        equity = (capital[-1] if capital else 0.0) + (reserves[-1] if reserves else 0.0)
+        out["shareholder_equity"] = equity
+        if debt_vals and equity > 0:
+            out["debt_to_equity_calc"] = round(debt_vals[-1] / equity, 4)
+
+    def _price_to_book(self, ratios: dict) -> float:
+        """P/B from an explicit key, else price / per-share book value.
+
+        Screener's headline ``book_value`` is rupees per share, not a multiple,
+        so it must never be used as P/B directly.
+        """
+        explicit = self._ratio(ratios, ["price_to_book", "p/b", "pb"])
+        if not np.isnan(explicit):
+            return explicit
+        price = self._ratio(ratios, ["current_price"])
+        book = self._ratio(ratios, ["book_value"])
+        if np.isnan(price) or np.isnan(book) or price <= 0 or book <= 0:
+            return float("nan")
+        return price / book
+
+    def _passthrough(self, ratios: dict) -> dict[str, float]:
+        lowered = {str(rk).lower(): rv for rk, rv in ratios.items()}
+        return {k: safe_float(lowered[k]) for k in _PASSTHROUGH_KEYS if k in lowered}
+
+    def _institutional_holding(self, out: dict[str, float]) -> dict[str, float]:
+        """FII + DII as one 'institutional' figure, for level, QoQ and 3Y change."""
+        result: dict[str, float] = {}
+        for suffix in ("", "_change", "_change_3y"):
+            fii = out.get(f"fii_holding{suffix}", float("nan"))
+            dii = out.get(f"dii_holding{suffix}", float("nan"))
+            if not np.isnan(fii) and not np.isnan(dii):
+                result[f"institutional_holding{suffix}"] = fii + dii
+        return result
 
     def _ratio(self, ratios: dict, keys: list[str]) -> float:
         lowered = {str(rk).lower(): rv for rk, rv in ratios.items()}
@@ -149,10 +221,13 @@ class FundamentalEngine:
         for k in keys:
             if k in lowered:
                 return safe_float(lowered[k])
-        # Then substring match, guarding the short "pe" key against "peg".
+        # Then substring match, guarding the short "pe" key against "peg"
+        # and headline ratios against their history variants (roe vs roe_3y).
         for k in keys:
             for rk, rv in lowered.items():
                 if k == "pe" and "peg" in rk:
+                    continue
+                if rk.endswith(_HISTORY_SUFFIXES):
                     continue
                 if k in rk:
                     return safe_float(rv)
