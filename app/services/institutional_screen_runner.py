@@ -21,6 +21,7 @@ from app.config import settings
 from app.engines.fundamental_engine import FundamentalEngine
 from app.engines.institutional_screen import GateConfig, ScreenOutcome, StockFacts, run_preset
 from app.engines.universe_loader import StockMeta, UniverseLoader
+from app.integrations.nse_snapshot import NseMarketSnapshot
 
 logger = logging.getLogger(__name__)
 
@@ -71,12 +72,29 @@ def liquidity_from_prices(
     return avg_value, int(len(price_df)), price_date
 
 
-def _vintage(fundamentals_vintage: str | None, price_date: str | None, price_stale: bool) -> str:
+def _vintage(
+    fundamentals_vintage: str | None,
+    price_date: str | None,
+    price_stale: bool,
+    nse_label: str | None = None,
+) -> str:
     fund = (fundamentals_vintage or "unknown")[:10]
     price = price_date or "unknown"
     if price_stale and price_date:
         price += " (stale cache; Fyers refresh failed)"
-    return f"fundamentals={fund}; price={price}"
+    text = f"fundamentals={fund}; price={price}"
+    if nse_label is not None:
+        text += f"; nse={nse_label}"
+    return text
+
+
+def _nse_label(snapshot: NseMarketSnapshot | None) -> str:
+    if snapshot is None or not snapshot.available():
+        return "missing"
+    label = snapshot.trade_date or "undated"
+    if not snapshot.fresh:
+        label += " (stale)"
+    return label
 
 
 def build_stock_facts(
@@ -86,17 +104,31 @@ def build_stock_facts(
     fundamentals_vintage: str | None,
     engine: FundamentalEngine | None = None,
     price_stale: bool = False,
+    snapshot: NseMarketSnapshot | None = None,
 ) -> StockFacts:
     parsed = (engine or FundamentalEngine()).parse(raw_fundamentals)
     avg_value, history_days, price_date = liquidity_from_prices(price_df)
     sector = meta.sector or str(raw_fundamentals.get("sector") or "Unknown")
+    view = snapshot.symbol_view(meta.symbol) if snapshot is not None and snapshot.available() else {}
     return StockFacts(
         symbol=meta.symbol,
         sector=sector,
         fundamentals=parsed,
         avg_daily_value=avg_value,
         history_days=history_days,
-        data_vintage=_vintage(fundamentals_vintage, price_date, price_stale),
+        data_vintage=_vintage(
+            fundamentals_vintage,
+            price_date,
+            price_stale,
+            _nse_label(snapshot) if snapshot is not None else None,
+        ),
+        nse_available=snapshot.available() if snapshot is not None else True,
+        delivery_pct=view.get("delivery_pct"),
+        delivery_qty=view.get("delivery_qty"),
+        oi_change_pct=view.get("oi_change_pct"),
+        bulk_net_shares=view.get("bulk_net_shares"),
+        block_net_shares=view.get("block_net_shares"),
+        short_sell_qty=view.get("short_sell_qty"),
     )
 
 
@@ -156,6 +188,7 @@ class InstitutionalScreenRunner:
         fyers: Any | None = None,
         screener: Any | None = None,
         universe_loader: Any | None = None,
+        nse: Any | None = None,
     ) -> None:
         # Lazy imports keep unit tests free of Fyers/Screener client construction.
         if cache is None:
@@ -174,6 +207,7 @@ class InstitutionalScreenRunner:
         self.fyers = fyers
         self.screener = screener
         self.universe_loader = universe_loader or UniverseLoader()
+        self.nse = nse
         self.fundamental_engine = FundamentalEngine()
 
     async def run(
@@ -186,7 +220,8 @@ class InstitutionalScreenRunner:
     ) -> ScreenRun:
         stocks = self.universe_loader.load(universe_codes)
         logger.info("Institutional screen '%s': %s symbols from %s", preset, len(stocks), universe_codes)
-        facts, skipped = await self._collect_facts(stocks)
+        snapshot = await self._load_snapshot()
+        facts, skipped = await self._collect_facts(stocks, snapshot)
         results = run_preset(preset, facts, config)
         run = ScreenRun(
             preset=preset,
@@ -199,14 +234,25 @@ class InstitutionalScreenRunner:
             run.csv_path = self._export(run, output_dir)
         return run
 
+    async def _load_snapshot(self) -> NseMarketSnapshot:
+        if self.nse is None:
+            from app.integrations.nse_client import NSEClient
+
+            self.nse = NSEClient()
+        try:
+            return await self.nse.get_market_snapshot()
+        except Exception:
+            logger.exception("NSE snapshot failed; institutional NSE gates will be waived")
+            return NseMarketSnapshot.empty()
+
     async def _collect_facts(
-        self, stocks: list[StockMeta]
+        self, stocks: list[StockMeta], snapshot: NseMarketSnapshot
     ) -> tuple[list[StockFacts], list[dict[str, str]]]:
         facts: list[StockFacts] = []
         skipped: list[dict[str, str]] = []
         for i, meta in enumerate(stocks, 1):
             try:
-                item = await self._facts_for(meta)
+                item = await self._facts_for(meta, snapshot)
             except Exception:
                 logger.exception("Institutional screen failed for %s", meta.symbol)
                 skipped.append({"symbol": meta.symbol, "reason": "error"})
@@ -216,14 +262,15 @@ class InstitutionalScreenRunner:
                 logger.info("Assembled %s/%s symbols", i, len(stocks))
         return facts, skipped
 
-    async def _facts_for(self, meta: StockMeta) -> StockFacts | dict[str, str]:
+    async def _facts_for(self, meta: StockMeta, snapshot: NseMarketSnapshot) -> StockFacts | dict[str, str]:
         raw = await self._get_fundamentals(meta.symbol)
         if not raw:
             return {"symbol": meta.symbol, "reason": "no_fundamentals"}
         price_df, stale = await self._get_price_history(meta.symbol)
         vintage = self.cache.fetched_at(meta.symbol, "fundamentals")
         return build_stock_facts(
-            meta, price_df, raw, vintage, self.fundamental_engine, price_stale=stale
+            meta, price_df, raw, vintage, self.fundamental_engine,
+            price_stale=stale, snapshot=snapshot,
         )
 
     async def _get_price_history(self, symbol: str) -> tuple[pd.DataFrame, bool]:

@@ -79,6 +79,13 @@ class RankedStock(BaseModel):
     smc_signals: list[str] = Field(default_factory=list)
     time_exit_rule: str | None = None
     factor_breakdown: dict[str, float] = Field(default_factory=dict)
+    delivery_pct: float | None = None
+    oi_change_pct: float | None = None
+    bulk_net_shares: float | None = None
+    block_net_shares: float | None = None
+    short_sell_qty: float | None = None
+    recent_corporate_action: str | None = None
+    recent_result: str | None = None
 
 
 class SectorHeatmapEntry(BaseModel):
@@ -102,6 +109,8 @@ class MacroSnapshot(BaseModel):
     usdinr_change_pct: float | None = None
     crude_change_pct: float | None = None
     vix_change_pct: float | None = None
+    india_vix: float | None = None
+    participant_oi: dict[str, float] = Field(default_factory=dict)
     fetched_at: str | None = None
 
 

@@ -17,6 +17,7 @@ class SentimentEngine:
         fundamentals: dict[str, Any],
         technical: dict[str, float],
         news_text: str | None = None,
+        oi_change: float | None = None,
     ) -> dict[str, float]:
         out: dict[str, float] = {
             "fii_net_30d": market_flows.get("fii_net_30d", 0.0),
@@ -24,8 +25,9 @@ class SentimentEngine:
             "news_sentiment": 0.0,
             "analyst_score": 50.0,
             "insider_buying": 0.0,
-            "oi_change": 0.0,
         }
+        if oi_change is not None:
+            out["oi_change"] = oi_change
 
         if news_text:
             scores = _analyzer.polarity_scores(news_text)

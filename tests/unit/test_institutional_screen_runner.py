@@ -144,6 +144,13 @@ class FakeScreener:
         return RAW
 
 
+class FakeNse:
+    async def get_market_snapshot(self):
+        from app.integrations.nse_snapshot import NseMarketSnapshot
+
+        return NseMarketSnapshot.empty()
+
+
 class FakeUniverse:
     def __init__(self, metas: list[StockMeta]):
         self._metas = metas
@@ -158,6 +165,7 @@ def _runner(cache: FakeCache, metas: list[StockMeta] | None = None) -> Instituti
         fyers=FakeFyers(),
         screener=FakeScreener(),
         universe_loader=FakeUniverse(metas or [_meta()]),
+        nse=FakeNse(),
     )
 
 
@@ -197,7 +205,8 @@ async def test_run_falls_back_to_stale_price_file_when_refresh_fails(tmp_path: P
     stale = _price_df(rows=600)
     cache = FakeCache(None, RAW, "2026-09-30T10:00:00", stale_price=stale)
     runner = InstitutionalScreenRunner(
-        cache=cache, fyers=DeadFyers(), screener=FakeScreener(), universe_loader=FakeUniverse([_meta()])
+        cache=cache, fyers=DeadFyers(), screener=FakeScreener(),
+        universe_loader=FakeUniverse([_meta()]), nse=FakeNse(),
     )
     run = await runner.run("garp", ["A"], output_dir=tmp_path)
     assert runner.fyers.calls == 1
@@ -218,6 +227,7 @@ async def test_run_reports_symbols_without_fundamentals_as_skipped(tmp_path: Pat
         fyers=FakeFyers(),
         screener=EmptyScreener(),
         universe_loader=FakeUniverse([_meta("NODATA")]),
+        nse=FakeNse(),
     )
     run = await runner.run("garp", ["A"], output_dir=tmp_path)
     assert run.results == []

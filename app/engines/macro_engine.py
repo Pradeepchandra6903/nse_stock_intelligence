@@ -12,23 +12,30 @@ logger = logging.getLogger(__name__)
 class MacroEngine:
     """Fetch macro proxies and compute risk-on score (0-100)."""
 
-    async def fetch_snapshot(self) -> dict[str, Any]:
+    async def fetch_snapshot(
+        self,
+        india_vix_change_pct: float | None = None,
+        india_vix: float | None = None,
+        participant_oi: dict[str, float] | None = None,
+    ) -> dict[str, Any]:
         snapshot: dict[str, Any] = {
             "fetched_at": datetime.utcnow().isoformat() + "Z",
             "usdinr": None,
             "crude_usd": None,
-            "india_vix_proxy": None,
+            "india_vix_proxy": india_vix_change_pct,
+            "india_vix": india_vix,
+            "participant_oi": participant_oi or {},
             "risk_on_score": 50.0,
             "regime_label": "neutral",
             "sources": [],
         }
+        if india_vix_change_pct is not None:
+            snapshot["sources"].append("nse:india_vix")
 
-        # Yahoo finance chart API (no key) — best-effort
-        symbols = {
-            "usdinr": "INR=X",
-            "crude_usd": "CL=F",
-            "india_vix_proxy": "^INDIAVIX",
-        }
+        # Yahoo finance chart API (no key) — best-effort. NSE VIX wins when supplied.
+        symbols = {"usdinr": "INR=X", "crude_usd": "CL=F"}
+        if india_vix_change_pct is None:
+            symbols["india_vix_proxy"] = "^INDIAVIX"
         async with httpx.AsyncClient(timeout=15.0) as client:
             for key, ysym in symbols.items():
                 chg = await self._yahoo_change(client, ysym)

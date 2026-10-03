@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from app.engines.institutional_screen import (
@@ -51,6 +53,8 @@ def _facts(symbol: str = "ABC", sector: str = "Capital Goods", **overrides) -> S
         avg_daily_value=5e7,
         history_days=1200,
         data_vintage="2026-10-01",
+        nse_available=True,
+        delivery_pct=45.0,
     )
 
 
@@ -238,6 +242,43 @@ def test_missing_component_metric_scores_neutral_and_is_reported():
     assert nocash.eligible is True
     assert nocash.components["cash_conversion"] == 50.0
     assert {"earnings_quality", "fcf_to_pat"} <= set(nocash.missing_fields)
+
+
+def test_delivery_below_30_fails_and_a_missing_snapshot_waives_nse_gates():
+    low, waived, _ = evaluate_gates("garp", replace(_facts(), delivery_pct=29.0), GateConfig())
+    assert low["delivery_min"] is False
+    assert "delivery_min" not in waived
+
+    gates, waived, missing = evaluate_gates("garp", replace(_facts(), delivery_pct=None), GateConfig())
+    assert "delivery_min" not in gates
+    assert "delivery_min" in waived
+    assert "delivery_pct" in missing
+
+    gates, waived, _ = evaluate_gates(
+        "quality_accumulation", replace(_facts(), nse_available=False), GateConfig()
+    )
+    assert set(waived) >= {"delivery_min", "bulk_block_not_net_sell", "short_selling_light"}
+    assert all(name not in gates for name in waived)
+
+
+def test_bulk_net_sell_fails_and_no_deals_pass():
+    sold = replace(_facts(), bulk_net_shares=-1000.0, block_net_shares=100.0)
+    gates, _, _ = evaluate_gates("garp", sold, GateConfig())
+    assert gates["bulk_block_not_net_sell"] is False
+
+    gates, _, missing = evaluate_gates("garp", _facts(), GateConfig())
+    assert gates["bulk_block_not_net_sell"] is True
+    assert "bulk_block_not_net_sell" not in missing
+
+
+def test_short_selling_above_2_percent_of_delivery_fails():
+    heavy = replace(_facts(), short_sell_qty=30.0, delivery_qty=1000.0)
+    gates, _, _ = evaluate_gates("garp", heavy, GateConfig())
+    assert gates["short_selling_light"] is False
+
+    light = replace(_facts(), short_sell_qty=10.0, delivery_qty=1000.0)
+    gates, _, _ = evaluate_gates("garp", light, GateConfig())
+    assert gates["short_selling_light"] is True
 
 
 @pytest.mark.parametrize("preset", PRESET_NAMES)

@@ -22,7 +22,6 @@ from app.engines.smc_engine import SMCEngine
 from app.engines.strategy_weights import DISCLAIMER
 from app.engines.technical_engine import TechnicalEngine
 from app.engines.universe_loader import UniverseLoader
-from app.integrations.nse_client import NSEClient
 from app.ml.feature_builder import FeatureBuilder
 from app.ml.scoring_model import MLScoringEngine
 from app.services.scan_store import ScanStore
@@ -43,7 +42,6 @@ class ScanOrchestrator:
         self.output_engine = OutputEngine()
         self.sector_rotation = SectorRotationEngine()
         self.macro_engine = MacroEngine()
-        self.nse = NSEClient()
         self.ml_engine = MLScoringEngine()
         self.scan_store = ScanStore()
         self.alert_engine = AlertEngine()
@@ -61,13 +59,19 @@ class ScanOrchestrator:
         skip_screener = not request.deep_fundamentals
         symbol_data = await self.data_fetcher.fetch_all(stocks, skip_screener=skip_screener)
 
-        macro_raw = await self.macro_engine.fetch_snapshot()
+        macro_raw = await self.macro_engine.fetch_snapshot(
+            india_vix_change_pct=self.data_fetcher.snapshot.india_vix_change_pct,
+            india_vix=self.data_fetcher.snapshot.india_vix,
+            participant_oi=self.data_fetcher.snapshot.participant_oi,
+        )
         macro = MacroSnapshot(
             risk_on_score=macro_raw["risk_on_score"],
             regime_label=macro_raw["regime_label"],
             usdinr_change_pct=macro_raw.get("usdinr"),
             crude_change_pct=macro_raw.get("crude_usd"),
             vix_change_pct=macro_raw.get("india_vix_proxy"),
+            india_vix=macro_raw.get("india_vix"),
+            participant_oi=macro_raw.get("participant_oi") or {},
             fetched_at=macro_raw.get("fetched_at"),
         )
 
@@ -93,9 +97,11 @@ class ScanOrchestrator:
                 self.data_fetcher.market_flows,
                 fundamentals[sym],
                 technicals.get(sym, {}),
+                oi_change=self.data_fetcher.snapshot.oi_change_pct.get(sym),
             )
 
-        ban_list = await self.nse.get_ban_list()
+        snap = self.data_fetcher.snapshot
+        ban_list = set(snap.ban_symbols) if snap.available() else set()
         passed, excluded = self.filter_engine.apply(
             symbol_data, technicals, fundamentals, request.strategies, ban_list
         )
@@ -147,6 +153,7 @@ class ScanOrchestrator:
             ml_scores=ml_scores,
             ml_multi=ml_multi,
             ml_swing=ml_swing,
+            nse_by_symbol={sd.meta.symbol: snap.symbol_view(sd.meta.symbol) for sd in symbol_data},
         )
 
         heatmap, concentration = self.output_engine.sector_heatmap(ranked)

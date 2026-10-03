@@ -42,7 +42,10 @@ CONTEXT_FIELDS: tuple[str, ...] = (
     "market_cap", "current_price", "pe", "pb", "roe", "roce",
     "sales_growth_3y", "profit_growth_3y", "promoter_holding", "promoter_pledging",
     "institutional_holding", "institutional_holding_change", "institutional_holding_change_3y",
+    "delivery_pct", "oi_change_pct", "bulk_net_shares", "block_net_shares", "short_sell_qty",
 )
+
+NSE_GATES: tuple[str, ...] = ("delivery_min", "bulk_block_not_net_sell", "short_selling_light")
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,8 @@ class GateConfig:
     min_history_days: int = int(252 * 3 * 0.6)
     max_institutional_holding: float = 75.0
     min_sector_peers: int = 5
+    min_delivery_pct: float = 30.0
+    max_short_to_delivery: float = 0.02
 
 
 @dataclass(frozen=True)
@@ -70,6 +75,13 @@ class StockFacts:
     avg_daily_value: float | None = None
     history_days: int | None = None
     data_vintage: str | None = None
+    nse_available: bool = True
+    delivery_pct: float | None = None
+    delivery_qty: float | None = None
+    oi_change_pct: float | None = None
+    bulk_net_shares: float | None = None
+    block_net_shares: float | None = None
+    short_sell_qty: float | None = None
 
 
 @dataclass
@@ -166,6 +178,7 @@ COMMON_GATES: tuple[str, ...] = (
     "pledging_max",
     "liquidity_min",
     "history_min",
+    *NSE_GATES,
 )
 
 
@@ -184,11 +197,15 @@ def _valid(value: float | int | None) -> bool:
     return value is not None and not (isinstance(value, float) and math.isnan(value))
 
 
+_FACT_FIELDS = (
+    "avg_daily_value", "history_days", "delivery_pct", "delivery_qty",
+    "oi_change_pct", "bulk_net_shares", "block_net_shares", "short_sell_qty",
+)
+
+
 def _get(facts: StockFacts, key: str) -> float | None:
-    if key == "avg_daily_value":
-        value = facts.avg_daily_value
-    elif key == "history_days":
-        value = facts.history_days
+    if key in _FACT_FIELDS:
+        value = getattr(facts, key, None)
     else:
         value = facts.fundamentals.get(key)
     return float(value) if _valid(value) else None
@@ -234,6 +251,21 @@ def _valuation_gate(facts: StockFacts, cfg: GateConfig) -> tuple[bool, list[str]
     return pe > 0 and pb > 0, []
 
 
+def _bulk_not_sell(facts: StockFacts) -> bool:
+    if facts.bulk_net_shares is None and facts.block_net_shares is None:
+        return True
+    return (facts.bulk_net_shares or 0.0) + (facts.block_net_shares or 0.0) >= 0
+
+
+def _short_gate(facts: StockFacts, cfg: GateConfig) -> tuple[bool, list[str]]:
+    qty = facts.short_sell_qty
+    if qty is None or qty <= 0:
+        return True, []
+    if facts.delivery_qty is None or facts.delivery_qty <= 0:
+        return True, ["delivery_qty"]
+    return qty / facts.delivery_qty <= cfg.max_short_to_delivery, []
+
+
 GATE_FUNCTIONS: dict[str, GateFn] = {
     "sales_growth_3y_positive": _threshold_gate("sales_growth_3y", lambda v, c: v > c.min_growth_3y),
     "profit_growth_3y_positive": _threshold_gate("profit_growth_3y", lambda v, c: v > c.min_growth_3y),
@@ -252,7 +284,23 @@ GATE_FUNCTIONS: dict[str, GateFn] = {
     "institutional_not_saturated": _threshold_gate(
         "institutional_holding", lambda v, c: v <= c.max_institutional_holding
     ),
+    "delivery_min": lambda facts, cfg: (
+        (facts.delivery_pct is not None and facts.delivery_pct >= cfg.min_delivery_pct),
+        [],
+    ),
+    "bulk_block_not_net_sell": lambda facts, cfg: (_bulk_not_sell(facts), []),
+    "short_selling_light": _short_gate,
 }
+
+
+def _nse_waiver(name: str, facts: StockFacts) -> str | None:
+    if name not in NSE_GATES:
+        return None
+    if not facts.nse_available:
+        return name
+    if name == "delivery_min" and facts.delivery_pct is None:
+        return "delivery_pct"
+    return None
 
 
 def _preset_spec(preset: str) -> PresetSpec:
@@ -273,6 +321,12 @@ def evaluate_gates(
     for name in (*COMMON_GATES, *spec.extra_gates):
         if bfsi and name in BFSI_WAIVED_GATES:
             waived.append(name)
+            continue
+        waiver = _nse_waiver(name, facts)
+        if waiver is not None:
+            waived.append(name)
+            if waiver not in missing:
+                missing.append(waiver)
             continue
         passed, gaps = GATE_FUNCTIONS[name](facts, cfg)
         gates[name] = passed

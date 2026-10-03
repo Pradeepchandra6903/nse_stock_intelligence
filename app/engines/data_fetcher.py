@@ -11,6 +11,7 @@ from app.config import settings
 from app.engines.universe_loader import StockMeta
 from app.integrations.fyers_client import FyersClient
 from app.integrations.nse_client import NSEClient
+from app.integrations.nse_snapshot import NseMarketSnapshot
 from app.integrations.screener_client import ScreenerClient
 from app.services.cache_manager import CacheManager
 
@@ -26,6 +27,14 @@ class SymbolData:
     price_df: pd.DataFrame = field(default_factory=pd.DataFrame)
     fundamentals: dict[str, Any] = field(default_factory=dict)
     quote: dict[str, Any] = field(default_factory=dict)
+    delivery_pct: float | None = None
+    delivery_qty: float | None = None
+    oi_change_pct: float | None = None
+    bulk_net_shares: float | None = None
+    block_net_shares: float | None = None
+    short_sell_qty: float | None = None
+    recent_corporate_action: str | None = None
+    recent_result: str | None = None
     missing_pct: float = 0.0
     complete: bool = True
     screener_skipped: bool = False
@@ -38,6 +47,7 @@ class DataFetcher:
         self.nse = NSEClient()
         self.cache = CacheManager()
         self.market_flows: dict[str, float] = {}
+        self.snapshot = NseMarketSnapshot.empty()
         self.incomplete: list[str] = []
         self._quotes: dict[str, dict] = {}
 
@@ -46,7 +56,11 @@ class DataFetcher:
         stocks: list[StockMeta],
         skip_screener: bool = False,
     ) -> list[SymbolData]:
-        self.market_flows = await self.nse.get_fii_dii_flow()
+        self.snapshot = await self.nse.get_market_snapshot()
+        self.market_flows = {
+            "fii_net_30d": self.snapshot.fii_net_30d,
+            "dii_net_30d": self.snapshot.dii_net_30d,
+        }
 
         # Quotes are fetched once in batches (up to 50 symbols/call) instead of
         # one request per symbol, drastically cutting Fyers API load.
@@ -80,6 +94,7 @@ class DataFetcher:
 
         # Quote (from the batched upfront fetch)
         sd.quote = self._quotes.get(sym, {})
+        self._attach_nse(sd)
 
         # Fundamentals — always reuse cache (free); only hit the network when
         # screener is not skipped. Mark screener_skipped when we have neither.
@@ -104,6 +119,17 @@ class DataFetcher:
             self.incomplete.append(sym)
 
         return sd
+
+    def _attach_nse(self, sd: SymbolData) -> None:
+        view = self.snapshot.symbol_view(sd.meta.symbol)
+        sd.delivery_pct = view["delivery_pct"]
+        sd.delivery_qty = view["delivery_qty"]
+        sd.oi_change_pct = view["oi_change_pct"]
+        sd.bulk_net_shares = view["bulk_net_shares"]
+        sd.block_net_shares = view["block_net_shares"]
+        sd.short_sell_qty = view["short_sell_qty"]
+        sd.recent_corporate_action = view["recent_corporate_action"]
+        sd.recent_result = view["recent_result"]
 
     def _calc_missing_pct(self, sd: SymbolData) -> float:
         required = 0

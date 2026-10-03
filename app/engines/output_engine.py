@@ -37,6 +37,7 @@ class OutputEngine:
         setups: dict[str, dict] | None = None,
         sentiments: dict[str, dict] | None = None,
         ml_scores: pd.Series | None = None,
+        nse_by_symbol: dict[str, dict] | None = None,
         ml_multi: pd.Series | None = None,
         ml_swing: pd.Series | None = None,
     ) -> list[RankedStock]:
@@ -78,7 +79,8 @@ class OutputEngine:
             thesis = self._build_thesis(row, fund, tech, setup, smc)
             risks = self._build_risks(fund, tech)
             warnings = self._build_warnings(fund)
-            catalysts = self._build_catalysts(fund, tech)
+            nse = (nse_by_symbol or {}).get(sym, {})
+            catalysts = self._build_catalysts(fund, tech, nse)
 
             mom = momentum_score(tech, fund)
             risk = risk_score(tech, fund)
@@ -142,6 +144,13 @@ class OutputEngine:
                     smc_signals=smc.get("signals", []),
                     time_exit_rule=time_exit,
                     factor_breakdown=row.get("factor_breakdown", {}),
+                    delivery_pct=nse.get("delivery_pct"),
+                    oi_change_pct=nse.get("oi_change_pct"),
+                    bulk_net_shares=nse.get("bulk_net_shares"),
+                    block_net_shares=nse.get("block_net_shares"),
+                    short_sell_qty=nse.get("short_sell_qty"),
+                    recent_corporate_action=nse.get("recent_corporate_action"),
+                    recent_result=nse.get("recent_result"),
                 )
             )
         return ranked
@@ -175,6 +184,8 @@ class OutputEngine:
                 "pe", "roe", "fcf_yield",
                 "entry_zone", "target_1", "target_2",
                 "stop_loss", "risk_reward", "time_exit_rule",
+                "delivery_pct", "oi_change_pct", "bulk_net_shares", "block_net_shares",
+                "short_sell_qty", "recent_corporate_action", "recent_result",
             ]
             w = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
             w.writeheader()
@@ -303,11 +314,17 @@ class OutputEngine:
             w.append("CFO/PAT mismatch — verify cash flow quality")
         return w
 
-    def _build_catalysts(self, fund: dict, tech: dict) -> list[str]:
+    def _build_catalysts(self, fund: dict, tech: dict, nse: dict | None = None) -> list[str]:
         c = []
+        filed = (nse or {}).get("recent_result")
+        action = (nse or {}).get("recent_corporate_action")
+        if filed:
+            c.append(f"Result filed: {filed}")
+        if action:
+            c.append(str(action))
         if tech.get("breakout"):
             c.append("Technical breakout in progress")
         if fund.get("pat_cagr_3y", 0) > 20:
             c.append("Earnings acceleration trend")
         c.append("Upcoming quarterly results — verify consensus")
-        return c[:3]
+        return c[:5]

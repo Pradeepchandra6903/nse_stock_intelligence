@@ -118,9 +118,9 @@ All of this is `ScanOrchestrator.run()`.
 | Step | What | File |
 |------|------|------|
 | 1 | Load universe CSVs into `StockMeta` | `universe_loader.py` |
-| 2 | Fyers quotes in batches of 50; per symbol price history (default **730 days**) and Screener fundamentals | `data_fetcher.py`, `fyers_client.py`, `screener_client.py` |
-| 3 | NSE FII/DII snapshot (one market-level dict for every symbol) | `nse_client.py` |
-| 4 | Macro snapshot: USD/INR, crude, India VIX proxy | `macro_engine.py` |
+| 2 | One NSE market snapshot (cached 20 hours), then Fyers quotes in batches of 50; per symbol price history (default **730 days**) and Screener fundamentals | `data_fetcher.py`, `nse_client.py`, `fyers_client.py`, `screener_client.py` |
+| 3 | FII/DII nets from that snapshot (one market-level dict for every symbol) | `nse_snapshot.py` |
+| 4 | Macro snapshot: USD/INR and crude from Yahoo; India VIX from the NSE snapshot when present, else Yahoo | `macro_engine.py` |
 | 5 | Per symbol: technicals, SMC, setup label, parsed fundamentals, sentiment | `technical_engine.py`, `smc_engine.py`, `setup_engine.py`, `fundamental_engine.py`, `sentiment_engine.py` |
 | 6 | Hard filters | `filter_engine.py` |
 | 7 | Percentile scores inside this universe, then strategy blend | `scoring_engine.py` |
@@ -146,8 +146,8 @@ Sync scans above `sync_limit` symbols return HTTP 400 and must use async. Async 
 |--------|----------|--------|-------|
 | Fyers API v3 | OHLCV, quotes, watchlist push | `integrations/fyers_client.py` | Shared throttle; token expires daily |
 | Screener.in | Fundamentals page + PE chart API | `integrations/screener_client.py` | Unofficial. 1.2s delay, 1 concurrent request. Failed symbols cached 1 hour in memory |
-| NSE | FII/DII snapshot, ban list stub | `integrations/nse_client.py` | Best-effort; zeros on failure |
-| Yahoo-style proxies | USD/INR, crude, VIX | `macro_engine.py` | No API key |
+| NSE via nselib 2.5.1 | One daily market snapshot: delivery, F&O ban, bulk/block, stock-future OI change, participant OI, short selling, India VIX, corporate actions, result filings, latest FII/DII | `integrations/nse_client.py`, parsers in `integrations/nse_snapshot.py` | Unofficial. One download per day, cached 20 hours under symbol `MARKET`. A failed download keeps the previous file (`fresh=false`) and does not write an empty file over it |
+| Yahoo-style proxies | USD/INR, crude, VIX fallback | `macro_engine.py` | No API key. India VIX uses the NSE series when the snapshot has a 1-month change |
 
 ### Fyers token
 
@@ -158,6 +158,24 @@ python scripts/fyers_login.py
 ```
 
 `FyersClient.token_status()` decodes JWT expiry. Expired token → empty prices → scans with no ranked rows.
+
+### NSE snapshot (`NSEClient.get_market_snapshot`)
+
+One market-wide download, not one call per symbol. `nselib` is synchronous and runs in an executor. Parsers never import it. Cache: `data/cache/nse_snapshot/MARKET.json`, TTL 20 hours.
+
+If today's cash bhavcopy is missing, the client walks back up to 5 calendar days. A file that fails on its own (actions, filings, deals) is dropped; the rest of the snapshot is still saved. Result filings call `financial_results_for_equity`, which downloads XBRL and can be slow or empty when NSE rejects a file. That does not block delivery or the ban list.
+
+Joined by symbol:
+
+- `delivery_pct` / `delivery_qty` from the EQ series of the cash bhavcopy (`DELIV_PER`, `DELIV_QTY`)
+- `ban_symbols` from the F&O ban-period list. An empty snapshot leaves the ban set empty, so an outage does not ban every name
+- `oi_change_pct`: nearest open stock future (`FUTSTK` or UDiFF `STF`), `(oi_today - oi_prior) / oi_prior * 100`, same expiry on the previous session. No future, or prior OI of 0: field absent. This is raw open-interest change. It does not separate long buildup from short buildup
+- `bulk_net_shares` / `block_net_shares`: buy quantity minus sell quantity over `1W`. No deals means absent, not zero
+- `short_sell_qty` for `1D`
+- `participant_oi`: FII, DII, Pro, Client net (long minus short contracts). Market-level, on the macro snapshot, not copied onto each stock as that stock's flow
+- `india_vix` and `india_vix_change_pct` from the 1-month VIX series
+- `corporate_actions` and `result_filings` over `1M`, shown on the ranked row and in catalysts
+- Latest FII/DII net is stored in the existing `fii_net_30d` / `dii_net_30d` keys. Those names are a misnomer: the published file is the latest session, not a 30-day sum, and the same number is applied to every symbol so it does not change rank order inside one scan
 
 ### Screener fetch order (`ScreenerClient.fetch_fundamentals`)
 
@@ -236,7 +254,7 @@ Rules worth knowing:
 
 ### SentimentEngine
 
-Market-level FII/DII applied to every symbol. `analyst_score` is a proxy from ROE + PAT CAGR. `insider_buying` is a proxy from volume trend + 1M return. `beta` comes from the technical engine. **`oi_change` and `news_sentiment` are not filled** and score as neutral 50.
+Market-level FII/DII applied to every symbol. `analyst_score` is a proxy from ROE + PAT CAGR. `insider_buying` is a proxy from volume trend + 1M return. `beta` comes from the technical engine. `oi_change` is the stock-future open-interest change when the snapshot has one; names without a future omit the key and score **50**. `news_sentiment` is still unfilled and scores 50. Higher `oi_change` scores higher (the factor is already `lower_is_better=False`). It is 10% of the sentiment pillar.
 
 ### ScoringEngine
 
@@ -254,7 +272,7 @@ Composite = weighted blend of fund, tech, and sentiment pillar scores.
 
 | Reason | Rule |
 |--------|------|
-| `regulatory_ban` | Symbol on NSE ban list |
+| `regulatory_ban` | Symbol on the F&O ban list in the NSE snapshot. Empty when the snapshot is missing |
 | `data_incomplete` | Missing data above `max_missing_pct` (0.20) |
 | `high_pledging` | Promoter pledging > 60% |
 | `high_debt` | D/E > 3, or > 8 for BFSI / NBFC |
@@ -323,7 +341,7 @@ There is **no** `/v1` deep-value route and **no** UI for this screen.
 
 ## 7A. Institutional scanner presets (separate from both flows above)
 
-Pure rules: `app/engines/institutional_screen.py`. I/O: `app/services/institutional_screen_runner.py`. API: `app/api/v1/institutional.py` + `app/core/models/institutional.py`. CLI: `institutional-screen`. UI: second section of `app/static/index.html`. Nothing in `ScanOrchestrator`, `ScoringEngine`, `FilterEngine`, verdicts, or the ranked CSV changed.
+Pure rules: `app/engines/institutional_screen.py`. I/O: `app/services/institutional_screen_runner.py`. API: `app/api/v1/institutional.py` + `app/core/models/institutional.py`. CLI: `institutional-screen`. UI: second section of `app/static/index.html`. Preset weights and the ranked-scan verdict rules are unchanged. The ranked scan does read the same NSE snapshot for the ban list, `oi_change`, and the extra columns on each row.
 
 Design (user-selected): **hybrid** thresholds — fixed conservative safety gates, then sector-relative percentile ranking of the eligible names, with a universe fallback when a sector has too few eligible peers.
 
@@ -339,6 +357,9 @@ Design (user-selected): **hybrid** thresholds — fixed conservative safety gate
 | `pledging_max` | `promoter_pledging` ≤ 10 | **passes** (public Screener page has no pledge figure) but is listed in `missing_fields` |
 | `liquidity_min` | 20-day average close × volume ≥ ₹1 Cr (`min_daily_value_inr`) | fails |
 | `history_min` | price bars ≥ 453 (= 252 × 3 × 0.6, same as the ranked scan) | fails |
+| `delivery_min` | latest `delivery_pct` ≥ 30 | **waived** when the snapshot is missing or the symbol is absent from the bhavcopy (`delivery_pct` listed in `missing_fields`). A present value under 30 fails |
+| `bulk_block_not_net_sell` | bulk net + block net over the week ≥ 0 | no deals **passes**. A net sell fails. Snapshot missing: **waived** |
+| `short_selling_light` | short quantity is 0 or absent, or at most 2% of that session's delivered quantity | above 2% fails. Snapshot missing: **waived**. Short quantity with no delivery quantity passes and lists `delivery_qty` missing |
 
 BFSI = sector in {Financial Services, Banks, NBFC, Insurance} or the sector name contains bank / finance / financial / nbfc / insurance. Universe CSV sectors are used (e.g. "Capital Goods" is **not** BFSI). Waived gates are returned in `waived_gates`, never silently dropped.
 
@@ -355,8 +376,8 @@ BFSI = sector in {Financial Services, Banks, NBFC, Insurance} or the sector name
 - Percentiles (`app.utils.percentile_score`) are computed **among eligible stocks only**. If the stock's sector has ≥ `min_sector_peers` (default 5) eligible names, peers = that sector and `scoring_scope = "sector"`; otherwise peers = all eligible and `scoring_scope = "universe"`.
 - A missing component metric scores a neutral 50 and is appended to `missing_fields`.
 - Component = mean of its metric percentiles; `score` = weighted sum (0–100); `rank` is dense, eligible only. Rejected rows have `score = rank = scoring_scope = None`.
-- `raw` always reports context (`market_cap`, `current_price`, `pe`, `pb`, `roe`, `roce`, 3y growth pair, promoter holding/pledging, FII+DII level and changes) plus whatever the preset ranks on, `debt_to_equity_used`, and `peg_calc` when computable.
-- `data_vintage` = `fundamentals=<cache fetched_at date>; price=<last bar date>` with `(stale cache; Fyers refresh failed)` appended when the price file came from an expired cache entry.
+- `raw` always reports context (`market_cap`, `current_price`, `pe`, `pb`, `roe`, `roce`, 3y growth pair, promoter holding/pledging, FII+DII level and changes, and any present NSE numbers `delivery_pct`, `oi_change_pct`, `bulk_net_shares`, `block_net_shares`, `short_sell_qty`) plus whatever the preset ranks on, `debt_to_equity_used`, and `peg_calc` when computable.
+- `data_vintage` = `fundamentals=<cache fetched_at date>; price=<last bar date>; nse=<trade date, stale, or missing>` with `(stale cache; Fyers refresh failed)` appended on the price part when the price file came from an expired cache entry. The runner always loads the NSE snapshot, so `nse=` is present on screened rows. `build_stock_facts` without a snapshot omits `nse=`.
 
 ### Runner behaviour
 
@@ -463,6 +484,7 @@ SQLite index: `data/cache/cache_meta.db`.
 | `price` | `data/cache/price/{SYMBOL}.parquet` | 24 hours |
 | `fundamentals` | `data/cache/fundamentals/{SYMBOL}.json` | 15 days |
 | `pe_history` | `data/cache/pe_history/{SYMBOL}.json` | 1 day (set by the deep-value runner) |
+| `nse_snapshot` | `data/cache/nse_snapshot/MARKET.json` | 20 hours |
 | Fyers token | `data/cache/fyers_token.json` | Until JWT expiry |
 
 The normal scan **reuses any fresh fundamentals file** and does not refetch just because `shareholding_history` is missing. Only the deep-value runner does that extra check. After the ratio layer or standalone layer changes, stale fundamentals stay in cache until the 15-day TTL expires unless the cache file is deleted.
@@ -598,8 +620,9 @@ Scan-level: `regime`, `regime_hint`, `macro`, `sector_heatmap`, `sector_rotation
 - The ranked scan's `high_debt` filter and `debt_to_equity` factor still read Screener's (absent) D/E, so they see 0 for almost every stock. `debt_to_equity_calc` exists but is only consumed by the institutional presets.
 - `FilterEngine.NBFC_KEYWORDS` contains `"Capital"`, so "Capital Goods" gets the BFSI D/E limit (8) in the ranked scan. The institutional engine has its own BFSI test and is not affected.
 - Promoter pledging is not on the public Screener page; the institutional `pledging_max` gate passes with the field flagged missing.
-- `oi_change` and `news_sentiment` stay neutral.
-- FII/DII “30d” values are one NSE snapshot shared by every symbol, not a 30-day sum.
+- `news_sentiment` stays neutral. `oi_change` is filled only for names with a stock future, and a higher change scores higher even when the build-up is short.
+- FII/DII “30d” values are one NSE session shared by every symbol, not a 30-day sum. Participant-wise open interest is the same kind of market-level figure.
+- The institutional delivery gate at 30% rejects liquid large caps that often deliver in the mid-20s. No bulk or block deals in the week passes `bulk_block_not_net_sell`.
 - Deep-value screen is CLI-only.
 - ML scores are heuristics unless a model file has been trained. There is no production training set in-repo.
 - `IMPLEMENTATION_PLAN.md` is the older roadmap (phases 2–6). Much of that spine already exists. Prefer this file over the plan when they disagree.
@@ -644,6 +667,7 @@ Scan-level: `regime`, `regime_hint`, `macro`, `sector_heatmap`, `sector_rotation
 
 Newest first. One line per change. Update this whenever behavior changes.
 
+- **2026-10-03** — NSE snapshot via nselib 2.5.1: one daily market file (delivery, F&O ban, bulk/block, stock-future OI change, participant OI, short selling, India VIX, corporate actions, result filings, latest FII/DII), cached 20 hours. Ban list feeds `regulatory_ban`. `oi_change` scores when a future exists. Ranked rows show the new fields. Institutional presets gain `delivery_min` (30), `bulk_block_not_net_sell`, and `short_selling_light` (2% of delivery); all three are waived when the snapshot is missing.
 - **2026-10-03** — README: documented `min_sector_peers` (gates unchanged; score/rank/scope switch between sector and universe).
 - **2026-10-03** — README rewritten for the three flows: UI URLs, CLI (`scan`, `institutional-screen`, `deep-value`), API curl examples, cache TTLs, and where the preset section sits on the page.
 - **2026-10-03** — Institutional scanner presets: pure engine `institutional_screen.py` (conservative gates, BFSI waivers, sector-relative ranking with universe fallback, presets `quality_accumulation` / `garp` / `institutional_accumulation`), `InstitutionalScreenRunner` (cache-first, stale-price fallback, detailed CSV), `GET /v1/institutional-screen/presets`, `POST /v1/institutional-screen`, CLI `institutional-screen`, separate UI section. `CacheManager.fetched_at` / `get_stale` added.
