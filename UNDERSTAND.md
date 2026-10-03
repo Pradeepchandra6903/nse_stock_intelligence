@@ -644,6 +644,7 @@ Scan-level: `regime`, `regime_hint`, `macro`, `sector_heatmap`, `sector_rotation
 
 Newest first. One line per change. Update this whenever behavior changes.
 
+- **2026-10-03** — README rewritten for the three flows: UI URLs, CLI (`scan`, `institutional-screen`, `deep-value`), API curl examples, cache TTLs, and where the preset section sits on the page.
 - **2026-10-03** — Institutional scanner presets: pure engine `institutional_screen.py` (conservative gates, BFSI waivers, sector-relative ranking with universe fallback, presets `quality_accumulation` / `garp` / `institutional_accumulation`), `InstitutionalScreenRunner` (cache-first, stale-price fallback, detailed CSV), `GET /v1/institutional-screen/presets`, `POST /v1/institutional-screen`, CLI `institutional-screen`, separate UI section. `CacheManager.fetched_at` / `get_stale` added.
 - **2026-10-03** — `FundamentalEngine`: P/B is now `current_price / book_value` (raw book value was being ranked as P/B); extended Screener keys passed through; `institutional_holding*` = FII + DII; `shareholder_equity` and `debt_to_equity_calc` from the balance sheet; headline-vs-history key guard.
 - **2026-10-03** — `SYMBOL_SLUG_MAP` trimmed to `L&TFH → LTFH`, `HEG → HEGAM` (Screener resolves `M&M`, `M&MFIN`, `NAM-INDIA` as-is); all 750 A–D symbols refetched with extended ratios.
