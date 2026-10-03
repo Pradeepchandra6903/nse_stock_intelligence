@@ -39,7 +39,7 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 - UI: http://127.0.0.1:8000/
 - Docs: http://127.0.0.1:8000/docs
 
-The top of the UI is the ranked scan. Scroll past **Scan** to **Institutional scanner presets** (`quality_accumulation` / `garp` / `institutional_accumulation` + **Run preset**).
+The top of the UI is the ranked scan. Scroll past **Scan** to **Institutional scanner presets** (`quality_accumulation` / `garp` / `institutional_accumulation` + **Run preset**). **Min peers for sector ranking** only changes how survivors are scored (see below). It does not change who passes the gates.
 
 ## CLI
 
@@ -64,6 +64,31 @@ CSV files land in `outputs/`:
 - ranked scan: `ranked_stocks_*.csv`
 - presets: `institutional_{preset}_{universes}_{YYYYMMDD_HHMM}.csv`
 - deep value: `deep_value_{YYYYMMDD_HHMM}.csv`
+
+## Min peers for sector ranking
+
+Used only by the institutional presets (UI box, `--min-sector-peers`, API `min_sector_peers`). Default is **5**.
+
+After the gates, each eligible stock gets percentile scores (ROE, growth, P/E, FII+DII change, …) against a peer set:
+
+- If that stock’s **sector has at least N eligible names**, peers = that sector. The row shows `Scope: sector`.
+- If the sector has **fewer than N** eligible names, peers = all eligible names. The row shows `Scope: universe`.
+
+N is the number you set. Raw values, failed gates, and the eligible list do **not** change. Only the 0–100 score, component scores, rank, and `Scope` change.
+
+| Setting | What you get |
+|---------|----------------|
+| **1–3** | More rows use sector. A cheap bank is cheap vs other banks, not vs a paint company. Thin sectors (2–3 names) make percentiles jumpy. |
+| **5 (default)** | Sector ranking only where there is a real peer group. Lone names fall back to the whole shortlist. |
+| **10** | On Nifty 100 alone, almost everything falls back to universe. Only a sector that produced 10+ survivors (often Financial Services) stays sector-relative. |
+| **50** | Effectively always universe. Every survivor is ranked on the same list. |
+
+Example: 8 IT, 12 banks, 3 paints, 2 telecom pass the gates.
+
+- Min peers **5**: IT and banks scored vs their own sector; paints and telecom vs all 25.
+- Min peers **10**: only banks stay sector. Infosys is compared with banks and paints too, so its rank can jump.
+
+Use **5** on Nifty 100. Use **10** when you screen A+B or A+B+C so sectors are large enough. Use **3** if you want more sector-vs-sector ranking on a small universe and can live with noisier scores.
 
 ## API
 
